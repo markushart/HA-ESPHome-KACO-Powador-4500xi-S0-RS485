@@ -1,0 +1,9 @@
+# ESPHome secrets
+secrets.yaml
+
+# ESPHome temporary build folders
+.esphome/
+.pio/
+.pioenvs/
+.piolibdeps/
+.platformio/
