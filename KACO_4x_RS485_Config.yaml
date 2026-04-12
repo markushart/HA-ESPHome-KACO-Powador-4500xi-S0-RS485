@@ -1,52 +1,53 @@
-### ESPHome Configuration for 4x KACO Powador Inverters (3x 4000xi, 1x 2500xi)
-### Communication via RS485 ONLY (No S0)
+### ESPHome Configuration for 4x KACO Powador Inverters
+### SLIM VERSION for 1MB OTA stability
 
 substitutions:
-  # HIER DEINE NAMEN ANPASSEN:
   inv_1_name: "Inverter 1 (4000xi)"
   inv_2_name: "Inverter 2 (4000xi)"
   inv_3_name: "Inverter 3 (4000xi)"
   inv_4_name: "Inverter 4 (2500xi)"
-  
-  # Dein Gerätename in Home Assistant
   device_name: "pv-kaco-4x"
 
 esphome:
   name: ${device_name}
-  comment: "KACO Powador 4x Inverter (RS485)"
+  comment: "KACO 4x v3 (Slim)"
+  on_boot:
+    priority: -10
+    then:
+      - delay: 10s
+      - script.execute: poll_inverters
 
 esp8266:
-  board: nodemcuv2
+  board: esp01_1m
 
 logger:
-  baud_rate: 0 # WICHTIG: Deaktiviert Log auf USB-Pins, damit RS485 funktioniert
+  baud_rate: 0
+  level: DEBUG
+
+web_server:
+  port: 80
+  version: 2
+  log: true
 
 api:
   encryption:
     key: !secret api_encryption_key
 
 ota:
-  platform: esphome
-  password: !secret ota_password
+  - platform: esphome
+    password: !secret ota_password
 
 wifi:
   networks:
   - ssid: !secret wifi_ssid
     password: !secret wifi_password
-  
-  # Sicherheits-Einstellung (behebt die Warnung)
-  min_auth_mode: WPA2
-  
-  # Statische IP für stabilen Betrieb über VPN
   manual_ip:
     static_ip: !secret static_ip
     gateway: !secret gateway_ip
     subnet: !secret subnet_mask
+  min_auth_mode: WPA2
 
-  ap:
-    ssid: "${device_name} Fallback"
-
-captive_portal:
+# Web-Server und Captive Portal entfernt für mehr Flash-Platz!
 
 binary_sensor:
   - platform: status
@@ -60,9 +61,7 @@ uart:
   tx_pin: GPIO1
   rx_pin: GPIO3
   baud_rate: 9600
-  data_bits: 8
-  parity: NONE
-  stop_bits: 1
+  rx_buffer_size: 512
   debug:
     dummy_receiver: true
     after:
@@ -70,88 +69,108 @@ uart:
     sequence:
       - lambda: |-
           std::string str(bytes.begin(), bytes.end());
-          id(rawString).publish_state(str.c_str());
+          if (str.find("*") != std::string::npos) {
+            id(rawString).publish_state(str.c_str());
+          }
+
+script:
+  - id: poll_inverters
+    mode: restart
+    then:
+      - logger.log: ">>> START POLLING"
+      - binary_sensor.template.publish: { id: rs485_write, state: ON }
+      - uart.write: "#010\r"
+      - delay: 2s
+      - uart.write: "#020\r"
+      - delay: 2s
+      - uart.write: "#030\r"
+      - delay: 2s
+      - uart.write: "#040\r"
+      - delay: 2s
+      - binary_sensor.template.publish: { id: rs485_write, state: OFF }
+      - logger.log: "<<< END POLLING"
 
 interval:
   - interval: 60s
     then:
-      - if: 
-          condition:
-            binary_sensor.is_off: rs485_write
-          then:
-            - binary_sensor.template.publish: { id: rs485_write, state: ON }
-            - uart.write: { id: pvz_rs485_uart, data: "#010\r" }
-            - delay: 2s
-            - uart.write: { id: pvz_rs485_uart, data: "#020\r" }
-            - delay: 2s
-            - uart.write: { id: pvz_rs485_uart, data: "#030\r" }
-            - delay: 2s
-            - uart.write: { id: pvz_rs485_uart, data: "#040\r" }
-            - delay: 2s
-            - binary_sensor.template.publish: { id: rs485_write, state: OFF }
+      - script.execute: poll_inverters
 
 sensor:
   - platform: wifi_signal
     name: "${device_name} WiFi Signal"
     update_interval: 60s
 
-  # --- Inverter 1 (4000xi) ---
   - platform: template
     name: "${inv_1_name} Power"
     id: inv_1_supplied_power
     unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
   - platform: template
     name: "${inv_1_name} Daily Energy"
     id: inv_1_daily_energy
     unit_of_measurement: "Wh"
-    device_class: energy
-    state_class: total_increasing
 
-  # --- Inverter 2 (4000xi) ---
   - platform: template
     name: "${inv_2_name} Power"
     id: inv_2_supplied_power
     unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
   - platform: template
     name: "${inv_2_name} Daily Energy"
     id: inv_2_daily_energy
     unit_of_measurement: "Wh"
-    device_class: energy
-    state_class: total_increasing
 
-  # --- Inverter 3 (4000xi) ---
   - platform: template
     name: "${inv_3_name} Power"
     id: inv_3_supplied_power
     unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
   - platform: template
     name: "${inv_3_name} Daily Energy"
     id: inv_3_daily_energy
     unit_of_measurement: "Wh"
-    device_class: energy
-    state_class: total_increasing
 
-  # --- Inverter 4 (2500xi) ---
   - platform: template
     name: "${inv_4_name} Power"
     id: inv_4_supplied_power
     unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
   - platform: template
     name: "${inv_4_name} Daily Energy"
     id: inv_4_daily_energy
     unit_of_measurement: "Wh"
-    device_class: energy
-    state_class: total_increasing
 
 text_sensor:
+  - platform: template
+    id: "rawString"
+    internal: true
+    on_value:
+      then:
+        - lambda: |-
+            String data = x.c_str();
+            int startPos = data.indexOf('*');
+            if (startPos == -1) return;
+            String cleanData = data.substring(startPos);
+
+            char devId_buf[16], parity_buf[16], name_buf[64];
+            int state, genPwr, gridPwr, dailyE;
+            float genV, genC, gridV, gridC, temp;
+
+            int values = sscanf(cleanData.c_str(), "*%15s %d %f %f %d %f %f %d %f %d %15s %63s",
+              devId_buf, &state, &genV, &genC, &genPwr, &gridV, &gridC, &gridPwr, &temp, &dailyE, parity_buf, name_buf);
+
+            if (values < 10) return;
+
+            if (cleanData.startsWith("*010")) {
+              id(inv_1_supplied_power).publish_state(gridPwr);
+              id(inv_1_daily_energy).publish_state(dailyE);
+            } else if (cleanData.startsWith("*020")) {
+              id(inv_2_supplied_power).publish_state(gridPwr);
+              id(inv_2_daily_energy).publish_state(dailyE);
+            } else if (cleanData.startsWith("*030")) {
+              id(inv_3_supplied_power).publish_state(gridPwr);
+              id(inv_3_daily_energy).publish_state(dailyE);
+            } else if (cleanData.startsWith("*040")) {
+              id(inv_4_supplied_power).publish_state(gridPwr);
+              id(inv_4_daily_energy).publish_state(dailyE);
+            }
+
   - platform: template
     name: "${inv_1_name} Status"
     id: inv_1_status
@@ -164,49 +183,3 @@ text_sensor:
   - platform: template
     name: "${inv_4_name} Status"
     id: inv_4_status
-
-  - platform: template
-    id: "rawString"
-    internal: true
-    on_value:
-      then:
-        - lambda: |-
-            String data = id(rawString).state.c_str();
-            if (!data.startsWith("*")) return;
-
-            char devId_buf[16], parity_buf[16], name_buf[64];
-            int state, genPwr, gridPwr, dailyE;
-            float genV, genC, gridV, gridC, temp;
-
-            int values = sscanf(data.c_str(), "%15s %d %f %f %d %f %f %d %f %d %15s %63s",
-              devId_buf, &state, &genV, &genC, &genPwr, &gridV, &gridC, &gridPwr, &temp, &dailyE, parity_buf, name_buf);
-
-            if (values < 10) return;
-
-            String statusTxt;
-            switch (state) {
-              case 4: statusTxt = "MPP-Regler"; break;
-              case 11: statusTxt = "Leistungsbegrenzung"; break;
-              case 14: statusTxt = "Netzstörung"; break;
-              case 15: statusTxt = "Nachtabschaltung"; break;
-              case 34: statusTxt = "Kommunikationsfehler"; break;
-              default: statusTxt = "Status: " + String(state); break;
-            }
-
-            if (data.startsWith("*010")) {
-              id(inv_1_status).publish_state(statusTxt.c_str());
-              id(inv_1_supplied_power).publish_state(gridPwr);
-              id(inv_1_daily_energy).publish_state(dailyE);
-            } else if (data.startsWith("*020")) {
-              id(inv_2_status).publish_state(statusTxt.c_str());
-              id(inv_2_supplied_power).publish_state(gridPwr);
-              id(inv_2_daily_energy).publish_state(dailyE);
-            } else if (data.startsWith("*030")) {
-              id(inv_3_status).publish_state(statusTxt.c_str());
-              id(inv_3_supplied_power).publish_state(gridPwr);
-              id(inv_3_daily_energy).publish_state(dailyE);
-            } else if (data.startsWith("*040")) {
-              id(inv_4_status).publish_state(statusTxt.c_str());
-              id(inv_4_supplied_power).publish_state(gridPwr);
-              id(inv_4_daily_energy).publish_state(dailyE);
-            }
