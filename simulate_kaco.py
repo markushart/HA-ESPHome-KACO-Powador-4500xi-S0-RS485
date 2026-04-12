@@ -3,7 +3,7 @@ import time
 import random
 
 # Konfiguration
-PORT = '/dev/ttyUSB0'
+PORT = 'COM3'
 BAUD = 9600
 
 def generate_kaco_string(addr):

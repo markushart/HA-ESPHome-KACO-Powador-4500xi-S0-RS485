@@ -8,36 +8,26 @@ class UartReadLineSensor : public Component, public UARTDevice, public TextSenso
     // nothing to do here
   }
 
-  int readline(int readch, char *buffer, int len)
-  {
-    static int pos = 0;
-    int rpos;
-
-    if (readch > 0) {
-      switch (readch) {
-        case '\n': // Ignore new-lines
-          break;
-        case '\r': // Return on CR
-          rpos = pos;
-          pos = 0;  // Reset position index ready for next time
-          return rpos;
-        default:
-          if (pos < len-1) {
-            buffer[pos++] = readch;
-            buffer[pos] = 0;
-          }
-      }
-    }
-    // No end of line has been found, so return -1.
-    return -1;
-  }
-
   void loop() override {
-    const int max_line_length = 80;
+    const int max_line_length = 128;
     static char buffer[max_line_length];
+    static int pos = 0;
+
     while (available()) {
-      if(readline(read(), buffer, max_line_length) > 0) {
-        publish_state(buffer);
+      char readch = read();
+      if (readch == '\r') { // Ende der Zeile
+        if (pos > 0) {
+          buffer[pos] = 0;
+          publish_state(buffer);
+          pos = 0;
+        }
+      } else if (readch == '\n') {
+        // Ignoriere Newlines (LF), da KACO \n am Anfang schickt
+      } else {
+        if (pos < max_line_length - 1) {
+          buffer[pos++] = readch;
+          buffer[pos] = 0;
+        }
       }
     }
   }
